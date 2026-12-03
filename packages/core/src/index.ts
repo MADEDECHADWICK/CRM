@@ -15,3 +15,4 @@ export * from "./proposal-readiness";
 export * from "./reporting";
 export * from "./currency";
 export * from "./prospect-policy";
+export * from "./lead-qualification";

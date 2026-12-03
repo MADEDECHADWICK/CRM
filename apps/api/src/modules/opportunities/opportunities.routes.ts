@@ -210,6 +210,7 @@ opportunitiesRouter.get("/:id", async (req: AuthedRequest, res) => {
       department: { include: { head: { select: { id: true, name: true, role: true } } } },
       owner: { select: { id: true, name: true } },
       signingPartner: { select: { id: true, name: true, role: true } },
+      bdQualificationReviewedBy: { select: { id: true, name: true } },
       createdBy: { select: { id: true, name: true } },
       notes: {
         where: noteScope(req.user),

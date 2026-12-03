@@ -109,6 +109,8 @@ jobs:
           mkdir -p /srv/crm-backups
           docker compose exec -T db pg_dump -U crm_user -d crm -Fc > "/srv/crm-backups/pre-deploy-$(date +%F-%H%M%S).dump"
           git pull --ff-only
+          pnpm install --frozen-lockfile --prod=false
+          CI=1 EXPO_PUBLIC_API_URL=https://ronalds-global.com/api pnpm --filter web build
           docker compose build --no-cache api web
           docker compose run --rm api pnpm --filter api db:migrate
           docker compose run --rm api pnpm --filter api seed:proposal-checklist

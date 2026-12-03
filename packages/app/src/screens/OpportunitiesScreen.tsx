@@ -73,6 +73,7 @@ import { DirectoryPager } from "../components/DirectoryPager";
 import { DIRECTORY_PAGE_SIZE } from "../components/useDirectoryPage";
 import { OrgFormSheet } from "../components/OrgFormSheet";
 import { ContactFormSheet } from "../components/ContactFormSheet";
+import { LeadQualificationCard } from "../components/LeadQualificationCard";
 
 type FilterKey =
   | "all"
@@ -1122,7 +1123,11 @@ function PipelineDetail({ id, onClose }: PipelineDetailProps) {
   }
 
   const bannerColor = STAGE_COLORS[detail.stage];
-  const transitions = ALLOWED_TRANSITIONS[detail.stage].filter(stage => stage !== "NOT_SUBMITTED");
+  const transitions = ALLOWED_TRANSITIONS[detail.stage].filter(
+    (stage) =>
+      stage !== "NOT_SUBMITTED" &&
+      !(detail.stage === "LEAD" && stage === "PROPOSAL" && detail.bdQualificationStatus !== "GO")
+  );
   const needsAmount = target === "WON";
   // Both DEFERRED and AWAITING_FEEDBACK can carry a chase date. It is
   // mandatory for a deferral, but a soft "I'll check back" nudge when the
@@ -1506,6 +1511,10 @@ function PipelineDetail({ id, onClose }: PipelineDetailProps) {
               </Card>
             ) : null}
           </>
+        ) : null}
+
+        {detail.stage === "LEAD" || detail.stage === "PROPOSAL" ? (
+          <LeadQualificationCard token={token} opportunity={detail} onSaved={() => void loadDetail()} />
         ) : null}
 
         {transitions.length > 0 ? (

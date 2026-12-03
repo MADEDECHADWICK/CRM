@@ -16,6 +16,7 @@ import { ReportsScreen } from "../screens/ReportsScreen";
 import { TeamScreen } from "../screens/TeamScreen";
 import { GovernanceScreen } from "../screens/GovernanceScreen";
 import { NotificationsScreen } from "../screens/NotificationsScreen";
+import { AcceptInviteScreen } from "../screens/AcceptInviteScreen";
 
 type ScreenName =
   | "HOME"
@@ -49,18 +50,37 @@ function buildScreens(user: {
   ];
 }
 
+function readInviteToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("invite");
+}
+
 export function AppNavigator() {
   const { isAuthenticated, user } = useAuth();
 
 
   const [screen, setScreen] =
     useState<ScreenName>("HOME");
+  const [inviteToken, setInviteToken] = useState<string | null>(() => readInviteToken());
 
   // Client tapped on Home, carried over to Prospects so it can be expanded
   // and scrolled into view on arrival.
   const [focusClientId, setFocusClientId] = useState<string | null>(null);
 
   const screens = buildScreens(user);
+
+  if (inviteToken) {
+    return (
+      <AcceptInviteScreen
+        token={inviteToken}
+        onAccepted={() => setInviteToken(null)}
+        onCancel={() => {
+          if (typeof window !== "undefined") window.history.replaceState({}, "", window.location.pathname);
+          setInviteToken(null);
+        }}
+      />
+    );
+  }
 
   if (!isAuthenticated) {
     return <LoginScreen />;

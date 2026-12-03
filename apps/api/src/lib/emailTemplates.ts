@@ -19,13 +19,23 @@ function escapeHtml(value: string): string {
 function paragraphs(body: string): string {
   return body
     .split(/\n{2,}/)
-    .map((part) => `<p style="margin:0 0 14px;color:#3f4650;font-size:15px;line-height:1.65">${escapeHtml(part).replaceAll("\n", "<br />")}</p>`)
+    .map((part) => {
+      const linked = escapeHtml(part).replace(
+        /(https?:\/\/[^\s<]+)/g,
+        '<a href="$1" style="color:#1d4ed8;text-decoration:underline">$1</a>'
+      );
+      return `<p style="margin:0 0 14px;color:#3f4650;font-size:15px;line-height:1.65">${linked.replaceAll("\n", "<br />")}</p>`;
+    })
     .join("");
 }
 
 const TYPE_META: Record<string, { label: string; colour: string }> = {
   PROSPECT_ASSIGNED: { label: "Prospect assignment", colour: "#1d4ed8" },
   PROSPECT_REASSIGNED: { label: "Prospect reassignment", colour: "#1d4ed8" },
+  USER_INVITE: { label: "CRM invitation", colour: "#1d4ed8" },
+  LEAD_QUALIFICATION_REVIEW: { label: "Lead qualification review", colour: "#b45309" },
+  LEAD_QUALIFICATION_APPROVED: { label: "Lead qualification approved", colour: "#059669" },
+  LEAD_QUALIFICATION_REJECTED: { label: "Lead qualification not approved", colour: "#b91c1c" },
   FOLLOWUP_CREATED: { label: "Follow-up scheduled", colour: "#0f766e" },
   FOLLOWUP_REMINDER_24H: { label: "Follow-up reminder", colour: "#b45309" },
   FOLLOWUP_OVERDUE: { label: "Follow-up overdue", colour: "#b91c1c" },

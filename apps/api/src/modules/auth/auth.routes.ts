@@ -1,8 +1,10 @@
 import { Router } from "express";
+import { createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 
 import { prisma } from "../../lib/prisma";
+import { recordAudit } from "../../lib/audit";
 import {
   loginKey,
   loginBlockedFor,
@@ -171,4 +173,54 @@ authRouter.post("/login", async (req, res) => {
       },
     });
   }
+});
+authRouter.post("/accept-invite", async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const rawToken = typeof body.token === "string" ? body.token.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!rawToken || password.length < 8) {
+    return res.status(400).json({
+      success: false,
+      error: { code: "VALIDATION_ERROR", message: "Enter the invite link token and a password of at least 8 characters." },
+    });
+  }
+
+  const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+  const user = await prisma.user.findFirst({
+    where: { inviteTokenHash: tokenHash, inviteExpiresAt: { gt: new Date() }, isActive: true },
+  });
+  if (!user) {
+    return res.status(400).json({
+      success: false,
+      error: { code: "INVALID_INVITE", message: "This invite link is invalid or has expired. Ask an administrator to resend it." },
+    });
+  }
+
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    return res.status(500).json({
+      success: false,
+      error: { code: "JWT_SECRET_MISSING", message: "Authentication is not configured correctly" },
+    });
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.user.update({
+      where: { id: user.id },
+      data: { passwordHash, inviteTokenHash: null, inviteExpiresAt: null },
+      select: { id: true, name: true, email: true, role: true, isAdmin: true },
+    });
+    await recordAudit(tx, {
+      actorId: user.id,
+      action: "UPDATE",
+      entityType: "User",
+      entityId: user.id,
+      summary: "Password set from an invite link",
+    });
+    return row;
+  });
+
+  const token = jwt.sign({ id: updated.id, role: updated.role }, jwtSecret, { expiresIn: "7d" });
+  return res.json({ success: true, data: { token, user: updated } });
 });

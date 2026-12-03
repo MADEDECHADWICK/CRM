@@ -206,6 +206,12 @@ enum QualificationStatus {
   DISQUALIFIED
 }
 
+enum BdQualificationStatus {
+  PENDING
+  GO
+  NO_GO
+}
+
 enum LossReasonCode {
   PRICE_FEES
   TECHNICAL_SCORE
@@ -371,6 +377,12 @@ model User {
   isActive Boolean @default(true)
   deactivatedAt DateTime?
 
+  /// Password-invite token state. Only the hash is stored; the raw token
+  /// exists only in the email link.
+  inviteTokenHash String?   @unique
+  inviteExpiresAt DateTime?
+  inviteSentAt    DateTime?
+
   /// The Partner a team lead (Manager) reports to and receives work from.
   supervisorPartnerId String?
   supervisorPartner User? @relation("TeamLeadSupervisor", fields: [supervisorPartnerId], references: [id], onDelete: SetNull)
@@ -443,6 +455,7 @@ model User {
   reviewedOpportunities Opportunity[] @relation("OpportunityReviewer")
   nextActionOpportunities Opportunity[] @relation("OpportunityNextActionOwner")
   goNoGoDecisions Opportunity[] @relation("OpportunityGoNoGoBy")
+  bdQualifiedOpportunities Opportunity[] @relation("OpportunityBdQualifiedBy")
   awardApprovals Opportunity[] @relation("OpportunityAwardApprovedBy")
   archivedOrganizations Organization[] @relation("OrganizationArchivedBy")
   archivedOpportunities Opportunity[] @relation("OpportunityArchivedBy")
@@ -840,6 +853,12 @@ model Opportunity {
   goNoGoBy User? @relation("OpportunityGoNoGoBy", fields: [goNoGoById], references: [id], onDelete: SetNull)
   noGoReason String? @db.Text
   noGoReasonCode String?
+  bdQualificationStatus BdQualificationStatus @default(PENDING)
+  bdQualificationChecklist Json?
+  bdQualificationNotes String? @db.Text
+  bdQualificationReviewedAt DateTime?
+  bdQualificationReviewedById String?
+  bdQualificationReviewedBy User? @relation("OpportunityBdQualifiedBy", fields: [bdQualificationReviewedById], references: [id], onDelete: SetNull)
 
   /// Original source channel is independent of how the enquiry arrived
   /// (email, phone, portal). Named referrers are first-class reporting keys.

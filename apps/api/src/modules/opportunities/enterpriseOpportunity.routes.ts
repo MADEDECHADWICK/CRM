@@ -1,16 +1,20 @@
 import { Router } from "express";
 import { z } from "zod";
+import type { Prisma } from "../../../generated/prisma/client";
 import { prisma } from "../../lib/prisma";
 import { requireAuth, AuthedRequest, scopedOpportunity } from "../../middleware/authorize";
 import { recordAudit, getSetting, queueNotification } from "../../lib/audit";
+import { notifyBdLeadQualificationReview, notifyLeadQualificationDecision } from "./leadQualification";
 import {
   BUSINESS_TYPES,
   CONFIG_KEYS,
   LOSS_REASON_CODES,
   OPPORTUNITY_OUTCOMES,
   QUALIFICATION_STATUSES,
+  LEAD_QUALIFICATION_ITEMS,
   canApproveAwardRole,
   canArchiveRole,
+  canReviewLeadQualification,
   canCreateOpportunityByRole,
   canRecordOutcomeRole,
   isGroupCommercialOversight,
@@ -110,6 +114,9 @@ enterpriseOpportunityRouter.patch("/:id/qualification", async (req: AuthedReques
       before: opp,
       after: row,
     });
+    if (req.user!.role === "PARTNER" && nextStatus === "QUALIFIED" && opp.qualificationStatus !== "QUALIFIED") {
+      await notifyBdLeadQualificationReview(tx, { id: row.id, title: row.title, ownerId: row.ownerId, createdById: row.createdById });
+    }
     return row;
   });
 
@@ -117,6 +124,74 @@ enterpriseOpportunityRouter.patch("/:id/qualification", async (req: AuthedReques
 });
 
 // ── Commercial values ───────────────────────────────────────────────────────
+
+// ── BD lead qualification checklist ───────────────────────────────────────────
+
+const bdQualificationSchema = z.object({
+  checklist: z.record(z.string(), z.boolean()),
+  decision: z.enum(["GO", "NO_GO"]),
+  notes: z.string().trim().optional(),
+});
+
+enterpriseOpportunityRouter.patch("/:id/bd-qualification", async (req: AuthedRequest, res) => {
+  const params = idParam.safeParse(req.params);
+  const body = bdQualificationSchema.safeParse(req.body);
+  if (!params.success || !body.success) {
+    return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: (params.error ?? body.error)?.message } });
+  }
+  if (!canReviewLeadQualification(req.user!.role, req.user!.isAdmin)) {
+    return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only BD can authorize lead qualification." } });
+  }
+
+  const opp = await scopedOpportunity(req.user, params.data.id, {
+    id: true, title: true, ownerId: true, createdById: true, stage: true,
+    bdQualificationStatus: true, bdQualificationChecklist: true, bdQualificationNotes: true,
+  });
+  if (!opp) return res.status(404).json({ success: false, error: { code: "NOT_FOUND", message: "Opportunity not found or not in your scope." } });
+
+  const answers = body.data.checklist;
+  const missing = LEAD_QUALIFICATION_ITEMS.filter((item) => answers[item.key] === undefined);
+  if (missing.length) {
+    return res.status(400).json({
+      success: false,
+      error: { code: "CHECKLIST_INCOMPLETE", message: "Answer every lead qualification check.", missingChecklist: missing.map((item) => item.label) },
+    });
+  }
+  const allYes = LEAD_QUALIFICATION_ITEMS.every((item) => answers[item.key] === true);
+  if (body.data.decision === "GO" && !allYes) {
+    return res.status(400).json({ success: false, error: { code: "GO_REQUIRES_ALL_CHECKS", message: "A GO decision requires every qualification check to be marked YES." } });
+  }
+  if (body.data.decision === "NO_GO" && !body.data.notes?.trim()) {
+    return res.status(400).json({ success: false, error: { code: "NO_GO_REASON_REQUIRED", message: "Record why the lead is not being cleared for Proposal." } });
+  }
+
+  const now = new Date();
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.opportunity.update({
+      where: { id: opp.id },
+      data: {
+        bdQualificationStatus: body.data.decision,
+        bdQualificationChecklist: answers as Prisma.InputJsonValue,
+        bdQualificationNotes: body.data.notes?.trim() || null,
+        bdQualificationReviewedAt: now,
+        bdQualificationReviewedById: req.user!.id,
+      },
+    });
+    await recordAudit(tx, {
+      actorId: req.user!.id,
+      action: "QUALIFY",
+      entityType: "Opportunity",
+      entityId: opp.id,
+      summary: `BD lead qualification: ${body.data.decision}`,
+      before: { status: opp.bdQualificationStatus, checklist: opp.bdQualificationChecklist, notes: opp.bdQualificationNotes },
+      after: { status: row.bdQualificationStatus, checklist: row.bdQualificationChecklist, notes: row.bdQualificationNotes },
+    });
+    await notifyLeadQualificationDecision(tx, opp, body.data.decision, row.bdQualificationNotes);
+    return row;
+  });
+
+  res.json({ success: true, data: updated });
+});
 
 const valuesSchema = z.object({
   estimatedValue: z.number().nonnegative().nullable().optional(),

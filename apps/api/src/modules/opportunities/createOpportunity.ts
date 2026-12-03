@@ -3,6 +3,7 @@ import type { Prisma } from "../../../generated/prisma/client";
 import { organizationScope, type AccessUser } from "../../lib/accessScope";
 import { assertOwnerCanAccessAccount, OwnershipRejected, recordInitialOwnership, resolveOwnerForCreation } from "./ownership";
 import { recordAudit } from "../../lib/audit";
+import { notifyBdLeadQualificationReview } from "./leadQualification";
 
 export type CreateOpportunityInput = {
   title: string; organizationId: string; departmentId: string; service: string;
@@ -68,5 +69,8 @@ export async function createOpportunity(tx: Prisma.TransactionClient, actor: Acc
     summary: `Opportunity created: ${created.title}`,
     after: created,
   });
+  if (stage === "LEAD" && actor.role === "PARTNER") {
+    await notifyBdLeadQualificationReview(tx, created);
+  }
   return created;
 }

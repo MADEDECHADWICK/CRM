@@ -1,5 +1,6 @@
 import { prisma } from "../../lib/prisma";
 import type { Prisma } from "../../../generated/prisma/client";
+import { notifyBdLeadQualificationReview } from "./leadQualification";
 import {
   ALLOWED_TRANSITIONS,
   canTransition,
@@ -73,6 +74,12 @@ export async function transitionOpportunity(input: TransitionInput, transaction?
 
     if (!canTransition(current.stage, toStage)) {
       throw new TransitionRejected(`Cannot move an opportunity from ${current.stage} directly to ${toStage}.`);
+    }
+
+    // A Partner's lead must be reviewed by BD before it becomes a proposal.
+    // The checklist is the shared gate, not a suggestion on the side.
+    if (current.stage === "LEAD" && toStage === "PROPOSAL" && current.bdQualificationStatus !== "GO") {
+      throw new TransitionRejected("BD must authorize the lead qualification checklist before this can move to Proposal.");
     }
 
     // The normal LEAD -> PROPOSAL step is the workflow advancing, not a
@@ -228,6 +235,10 @@ export async function transitionOpportunity(input: TransitionInput, transaction?
           createdById: changedById,
         },
       });
+    }
+
+    if (toStage === "LEAD" && current.stage === "PROSPECT") {
+      await notifyBdLeadQualificationReview(tx, current);
     }
 
     return updated;

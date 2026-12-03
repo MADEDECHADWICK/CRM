@@ -26,6 +26,7 @@ type AuthContextValue = {
   user: AuthUser | null;
   isAuthenticated: boolean;
   login: (credentials: LoginRequest) => Promise<void>;
+  acceptInvite: (token: string, password: string) => Promise<void>;
   logout: () => void;
   updateProfile: (user: AuthUser) => void;
 };
@@ -53,6 +54,19 @@ export function AuthProvider({
         method: "POST",
         body: JSON.stringify(credentials),
       }
+    );
+
+    const next: StoredSession = { token: response.token, user: response.user };
+
+    saveSession(next);
+    setSession(next);
+  }
+
+  async function acceptInvite(inviteToken: string, password: string) {
+    const response = await apiFetch<LoginResponse>(
+      "/auth/accept-invite",
+      null,
+      { method: "POST", body: JSON.stringify({ token: inviteToken, password }) }
     );
 
     const next: StoredSession = { token: response.token, user: response.user };
@@ -99,6 +113,7 @@ export function AuthProvider({
       user,
       isAuthenticated: Boolean(token),
       login,
+      acceptInvite,
       logout,
       updateProfile,
     }),

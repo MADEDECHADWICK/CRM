@@ -494,9 +494,26 @@ function MemberCard({
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [inviting, setInviting] = useState(false);
 
   const roleLine = subtitle ?? "Staff member";
   const deptLine = departmentName ?? "No department";
+
+  async function sendInvite() {
+    if (!token || !member) return;
+    try {
+      setInviting(true);
+      const result = await apiFetch<{ email: string; expiresAt: string }>(`/users/${member.id}/invite`, token, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      Alert.alert("Invite sent", `A password invite was sent to ${result.email}. It expires in 5 days.`);
+    } catch (error) {
+      Alert.alert("Unable to send invite", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      setInviting(false);
+    }
+  }
 
   async function reassign(departmentId: string | null) {
     if (!token) return;
@@ -559,7 +576,16 @@ function MemberCard({
         />
       </Pressable>
 
-      {member && <Pressable onPress={() => setEditing(true)} accessibilityRole="button" style={{ paddingVertical: 10, alignSelf: "flex-start" }}><Text style={styles.actionText}>Edit member</Text></Pressable>}
+      {member && (
+        <View style={styles.memberActions}>
+          <Pressable onPress={() => setEditing(true)} accessibilityRole="button">
+            <Text style={styles.actionText}>Edit member</Text>
+          </Pressable>
+          <Pressable onPress={() => void sendInvite()} accessibilityRole="button" disabled={inviting}>
+            <Text style={styles.actionText}>{inviting ? "Sending invite..." : "Send invite"}</Text>
+          </Pressable>
+        </View>
+      )}
       <BreakdownBody row={row} />
 
       <View style={styles.valueRow}>
@@ -1033,6 +1059,12 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
 
+  memberActions: {
+    flexDirection: "row",
+    gap: 18,
+    alignItems: "center",
+    paddingVertical: 10,
+  },
   actionText: {
     ...tokens.type.caption,
     fontWeight: "700",

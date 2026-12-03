@@ -13,6 +13,10 @@ export const OPPORTUNITY_CREATOR_ROLES: readonly Role[] = [
   "PROPOSAL_COORDINATOR",
   "COUNTRY_LEAD",
 ];
+export const LEAD_QUALIFICATION_REVIEWER_ROLES: readonly Role[] = [
+  "MARKETING_BD",
+  "PROPOSAL_COORDINATOR",
+];
 export const EXPORT_ROLES: readonly Role[] = [
   "MARKETING_BD",
   "PARTNER",
@@ -23,6 +27,11 @@ export const EXPORT_ROLES: readonly Role[] = [
 
 export function isGroupCommercialOversight(role: Role, isAdmin = false): boolean {
   return isAdmin || GROUP_OVERSIGHT_ROLES.includes(role);
+}
+
+/** BD authorizes the lead qualification checklist before a proposal starts. */
+export function canReviewLeadQualification(role: Role, isAdmin = false): boolean {
+  return isAdmin || LEAD_QUALIFICATION_REVIEWER_ROLES.includes(role);
 }
 
 /** System configuration and support. IT does not get commercial approval. */

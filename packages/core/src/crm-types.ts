@@ -248,6 +248,11 @@ export type Opportunity = {
   goNoGoById?: string | null;
   noGoReason?: string | null;
   noGoReasonCode?: string | null;
+  bdQualificationStatus?: "PENDING" | "GO" | "NO_GO";
+  bdQualificationChecklist?: Record<string, boolean> | null;
+  bdQualificationNotes?: string | null;
+  bdQualificationReviewedAt?: string | null;
+  bdQualificationReviewedBy?: { id: string; name: string } | null;
   sourceReferrerName?: string | null;
   sourceReferrerOrganization?: string | null;
   sourceCampaign?: string | null;
