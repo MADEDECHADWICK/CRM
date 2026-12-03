@@ -109,7 +109,7 @@ jobs:
           mkdir -p /srv/crm-backups
           docker compose exec -T db pg_dump -U crm_user -d crm -Fc > "/srv/crm-backups/pre-deploy-$(date +%F-%H%M%S).dump"
           git pull --ff-only
-          docker compose build api web
+          docker compose build --no-cache api web
           docker compose run --rm api pnpm --filter api db:migrate
           docker compose run --rm api pnpm --filter api seed:proposal-checklist
           docker compose up -d --force-recreate api web
