@@ -73,7 +73,17 @@ export async function updateUser(tx: Prisma.TransactionClient, actor: AccessUser
       throw new UserUpdateError(400, "INVALID_DEPARTMENT", "Department not found.");
     }
     const nextRole = values.role ?? user.role;
-    const nextDepartment = values.departmentId === undefined ? user.departmentId : values.departmentId;
+    let nextDepartment = values.departmentId === undefined ? user.departmentId : values.departmentId;
+    let forceBusinessDevelopment = false;
+    if (nextRole === "PROPOSAL_COORDINATOR") {
+      const businessDevelopment = await tx.department.upsert({
+        where: { name: "Business Development" },
+        update: {},
+        create: { name: "Business Development", description: "Business development, marketing and proposal support." },
+      });
+      nextDepartment = businessDevelopment.id;
+      forceBusinessDevelopment = true;
+    }
     if (nextRole === "MANAGER" && user.headedDepartments.some(d => d.id !== nextDepartment)) {
       throw new UserUpdateError(409, "HEADSHIP_CONFLICT", "Reappoint the heads of other departments before making this person a Manager or changing their primary department.");
     }
@@ -91,6 +101,7 @@ export async function updateUser(tx: Prisma.TransactionClient, actor: AccessUser
     // time by requireAuth; records remain attributable.
     data = {
       ...values,
+      ...(forceBusinessDevelopment || (values.departmentId === undefined && nextDepartment !== user.departmentId) ? { departmentId: nextDepartment } : {}),
       ...(values.isActive === false ? { deactivatedAt: new Date() } : {}),
       ...(values.isActive === true ? { deactivatedAt: null } : {}),
     };

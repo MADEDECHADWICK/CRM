@@ -52,7 +52,7 @@ export async function recordAudit(
   });
 }
 
-/** In-app notification queue. Delivery stays in-app unless configured. */
+/** In-app notification queue, also picked up by the SMTP delivery worker. */
 export async function queueNotification(
   tx: Prisma.TransactionClient,
   input: {
@@ -62,8 +62,16 @@ export async function queueNotification(
     body: string;
     entityType?: string;
     entityId?: string;
+    dedupeKey?: string;
   }
 ): Promise<void> {
+  if (input.dedupeKey) {
+    const existing = await tx.notification.findUnique({
+      where: { dedupeKey: input.dedupeKey },
+      select: { id: true },
+    });
+    if (existing) return;
+  }
   await tx.notification.create({
     data: {
       userId: input.userId,
@@ -72,6 +80,7 @@ export async function queueNotification(
       body: input.body,
       entityType: input.entityType,
       entityId: input.entityId,
+      dedupeKey: input.dedupeKey,
       status: "QUEUED",
     },
   });

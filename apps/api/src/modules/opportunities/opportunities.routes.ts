@@ -78,7 +78,9 @@ const listQuerySchema = z
 
 const transitionBodySchema = z.object({
   toStage: z.enum(STAGES),
-  reason: z.string().min(1),
+  // LEAD -> PROPOSAL is the normal next step and does not need an explanation.
+  // Every other transition is still checked in transitionOpportunity().
+  reason: z.string().trim().optional(),
   amount: z.number().positive().optional(),
   revisitAt: z.string().datetime().optional(),
   lostReason: z.string().optional(),

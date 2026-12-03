@@ -274,12 +274,12 @@ reportingRouter.get("/breakdown", async (req: AuthedRequest, res) => {
 
     const byOwner = query.data.dimension === "owner";
 
-    // Every entity that can appear as a dimension - staff (Partner/Manager)
-    // or all departments - so rows with zero activity in the window still
-    // render as zeroes instead of vanishing.
+    // Every entity that can appear as a dimension - all staff or all
+    // departments - so rows with zero activity in the window still render as
+    // zeroes instead of vanishing. BD team members are staff even though their
+    // performance is measured by assigned proposals rather than owned deals.
     const [staff, departments, grouped] = await Promise.all([
       prisma.user.findMany({
-        where: { role: { in: ["PARTNER", "MANAGER"] } },
         select: {
           id: true,
           name: true,
@@ -303,9 +303,38 @@ reportingRouter.get("/breakdown", async (req: AuthedRequest, res) => {
           })) as unknown as GroupedDatum[]),
     ]);
 
+    // BD team members do not own deals, so their performance is the proposals
+    // assigned to them. A proposal's latest revision is the source of truth for
+    // whether it has been submitted or approved; earlier revisions only explain
+    // how it got there.
+    const proposalAssignments = byOwner
+      ? await prisma.proposal.findMany({
+          where: {
+            isArchived: false,
+            bdOwnerId: { in: staff.map((user) => user.id) },
+          },
+          select: {
+            bdOwnerId: true,
+            revisions: { select: { revisionNumber: true, status: true } },
+          },
+        })
+      : [];
+
+    const proposalCounts = new Map<string, { assigned: number; submitted: number; approved: number }>();
+    for (const proposal of proposalAssignments) {
+      if (!proposal.bdOwnerId) continue;
+      const counts = proposalCounts.get(proposal.bdOwnerId) ?? { assigned: 0, submitted: 0, approved: 0 };
+      counts.assigned += 1;
+      const latest = [...proposal.revisions].sort((a, b) => b.revisionNumber - a.revisionNumber)[0];
+      if (latest?.status === "SUBMITTED") counts.submitted += 1;
+      if (latest?.status === "APPROVED") counts.approved += 1;
+      proposalCounts.set(proposal.bdOwnerId, counts);
+    }
+
     const rowsMap = new Map<string, BreakdownRow>();
     if (byOwner) {
       for (const user of staff) {
+        const proposals = proposalCounts.get(user.id) ?? { assigned: 0, submitted: 0, approved: 0 };
         rowsMap.set(user.id, {
           id: user.id,
           name: user.name,
@@ -316,6 +345,9 @@ reportingRouter.get("/breakdown", async (req: AuthedRequest, res) => {
           lostValue: 0,
           lostCount: 0,
           activeProposalValue: 0,
+          proposalAssignedCount: proposals.assigned,
+          proposalSubmittedCount: proposals.submitted,
+          proposalApprovedCount: proposals.approved,
         });
       }
     } else {

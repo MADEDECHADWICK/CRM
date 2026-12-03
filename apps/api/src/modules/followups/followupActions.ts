@@ -1,5 +1,7 @@
 import { prisma } from "../../lib/prisma";
 import type { Prisma } from "../../../generated/prisma/client";
+import { queueNotification } from "../../lib/audit";
+import { formatNairobiDateTime } from "../../lib/format";
 import { followupScope, type AccessUser } from "../../lib/accessScope";
 
 type CreateFollowupInput = {
@@ -20,7 +22,7 @@ export async function createFollowup(input: CreateFollowupInput, db: Prisma.Tran
     throw new Error("Due date must be in the future.");
   }
 
-  return db.followup.create({
+  const followup = await db.followup.create({
     data: {
       note: input.note.trim(),
       type: input.type ?? "CALL",
@@ -31,6 +33,18 @@ export async function createFollowup(input: CreateFollowupInput, db: Prisma.Tran
       createdById: input.createdById,
     },
   });
+
+  if (followup.assignedToId && followup.assignedToId !== input.createdById) {
+    await queueNotification(db, {
+      userId: followup.assignedToId,
+      type: "FOLLOWUP_CREATED",
+      title: "A follow-up was assigned to you",
+      body: `${followup.note}\nDue: ${formatNairobiDateTime(followup.dueAt)}\n\nOpen Follow-ups to view it.`,
+      entityType: "Followup",
+      entityId: followup.id,
+    });
+  }
+  return followup;
 }
 
 // Ownership check: since assignedToId is optional on this schema, a

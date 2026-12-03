@@ -36,6 +36,7 @@ import { useAuth } from "../auth/AuthContext";
 import { apiFetch } from "../api";
 import { Alert } from "../lib/dialogs";
 import { OrganizationPicker } from "../components/OrganizationPicker";
+import { DateField, toNoonUTC } from "../components/DateField";
 
 type Tab = "proposals" | "prequalifications" | "configuration";
 
@@ -91,6 +92,9 @@ type Proposal = {
   bdOwnerId?: string | null;
   technicalOwner?: { id: string; name: string; role: string } | null;
   bdOwner?: { id: string; name: string; role: string } | null;
+  technicalDueAt?: string | null;
+  bdDueAt?: string | null;
+  partnerDueAt?: string | null;
   opportunity?: { signingPartner?: { id: string; name: string } | null } | null;
   revisions: Revision[];
 };
@@ -112,6 +116,14 @@ function checklistResponsibility(item: ChecklistItem): ChecklistResponsibility {
   const role = (item as ChecklistItem & { responsibleRole?: string | null }).responsibleRole;
   if (role === "TEAM_LEAD" || role === "BD" || role === "PARTNER") return role;
   return role === "PARTNER" || item.code.startsWith("F") ? "PARTNER" : "BD";
+}
+
+function seesWholeProposalChecklist(proposal: Proposal, user: { id: string; role: Role; isAdmin?: boolean } | null | undefined) {
+  return !!user && (user.isAdmin === true || user.role === "MARKETING_BD" || user.id === proposal.bdOwnerId);
+}
+
+function isProposalSigningPartner(proposal: Proposal, user: { id: string; role: Role } | null | undefined) {
+  return !!user && user.role === "PARTNER" && proposal.opportunity?.signingPartner?.id === user.id;
 }
 
 type Prequalification = {
@@ -146,6 +158,9 @@ export function GovernanceScreen() {
   const [assignTechnicalId, setAssignTechnicalId] = useState<string | null>(null);
   const [assignBdId, setAssignBdId] = useState<string | null>(null);
   const [assignPartnerId, setAssignPartnerId] = useState<string | null>(null);
+  const [assignTechnicalDueAt, setAssignTechnicalDueAt] = useState<Date | null>(null);
+  const [assignBdDueAt, setAssignBdDueAt] = useState<Date | null>(null);
+  const [assignPartnerDueAt, setAssignPartnerDueAt] = useState<Date | null>(null);
   const [workflowComment, setWorkflowComment] = useState("");
   const [submissionChannel, setSubmissionChannel] = useState("Email");
   const [prequalifications, setPrequalifications] = useState<Prequalification[]>([]);
@@ -212,17 +227,41 @@ export function GovernanceScreen() {
   const createProposal = () => {
     if (!token || !selectedOpportunityId) return;
     void run(async () => {
-      await apiFetch(`/opportunities/${selectedOpportunityId}/proposals`, token, { method: "POST", body: JSON.stringify({}) });
+      const created = await apiFetch<{ id: string }>(`/opportunities/${selectedOpportunityId}/proposals`, token, { method: "POST", body: JSON.stringify({}) });
+      // A proposal has one working state. The revision record behind it is an
+      // implementation detail, so it is created automatically.
+      await apiFetch(`/proposals/${created.id}/revisions`, token, { method: "POST", body: JSON.stringify({}) });
       await loadProposals(selectedOpportunityId);
     });
   };
 
-  const createRevision = (proposalId: string) => {
+  const startProposal = (proposalId: string) => {
     if (!token) return;
     void run(async () => {
       await apiFetch(`/proposals/${proposalId}/revisions`, token, { method: "POST", body: JSON.stringify({}) });
       if (selectedOpportunityId) await loadProposals(selectedOpportunityId);
     });
+  };
+
+  const deleteRevision = (revision: Revision) => {
+    if (!token) return;
+    Alert.alert(
+      "Delete revision",
+      "Delete this revision? Use this only to remove one created by mistake.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            void run(async () => {
+              await apiFetch(`/proposal-revisions/${revision.id}`, token, { method: "DELETE" });
+              if (selectedOpportunityId) await loadProposals(selectedOpportunityId);
+            });
+          },
+        },
+      ]
+    );
   };
 
   const setChecklistStatus = (revision: Revision, item: ChecklistItem) => {
@@ -247,6 +286,9 @@ export function GovernanceScreen() {
           technicalOwnerId: assignTechnicalId,
           bdOwnerId: assignBdId,
           ...(assignPartnerId ? { signingPartnerId: assignPartnerId } : {}),
+          technicalDueAt: assignTechnicalDueAt ? toNoonUTC(assignTechnicalDueAt).toISOString() : null,
+          bdDueAt: assignBdDueAt ? toNoonUTC(assignBdDueAt).toISOString() : null,
+          partnerDueAt: assignPartnerDueAt ? toNoonUTC(assignPartnerDueAt).toISOString() : null,
         }),
       });
       setAssignmentProposalId(null);
@@ -358,15 +400,22 @@ export function GovernanceScreen() {
                   title={`Proposals for ${selected.title}`}
                   action={<Button title="New proposal" size="sm" onPress={createProposal} />}
                 />
-                {proposals.length === 0 ? <Card><EmptyState icon={IconSet.Doc} title="No proposal record yet" subtitle="Create a proposal, then add a revision." /></Card> : proposals.map((proposal) => (
+                {proposals.length === 0 ? <Card><EmptyState icon={IconSet.Doc} title="No proposal record yet" subtitle="Create a proposal to start the checklist." /></Card> : proposals.map((proposal) => (
                   <Card key={proposal.id}>
                     <View style={styles.between}>
                       <Text style={styles.proposalTitle}>{proposal.title}</Text>
-                      <Button title="New revision" size="sm" variant="secondary" onPress={() => createRevision(proposal.id)} />
+                      {proposal.revisions.length === 0 ? (
+                        <Button title="Start proposal" size="sm" variant="secondary" onPress={() => startProposal(proposal.id)} />
+                      ) : null}
                     </View>
                     <Text style={styles.rowMeta}>
                       Team lead: {proposal.technicalOwner?.name ?? "not assigned"} - BD owner: {proposal.bdOwner?.name ?? "not assigned"}
                     </Text>
+                    {proposal.technicalDueAt || proposal.bdDueAt || proposal.partnerDueAt ? (
+                      <Text style={styles.rowMeta}>
+                        Deadlines: Team lead {proposal.technicalDueAt ? new Date(proposal.technicalDueAt).toLocaleString() : "not set"} - BD {proposal.bdDueAt ? new Date(proposal.bdDueAt).toLocaleString() : "not set"} - Partner {proposal.partnerDueAt ? new Date(proposal.partnerDueAt).toLocaleString() : "not set"}
+                      </Text>
+                    ) : null}
                     {canAssignTeam ? (
                       <View style={styles.actions}>
                         <Button
@@ -378,6 +427,9 @@ export function GovernanceScreen() {
                             setAssignTechnicalId(proposal.technicalOwnerId ?? null);
                             setAssignBdId(proposal.bdOwnerId ?? null);
                             setAssignPartnerId(null);
+                            setAssignTechnicalDueAt(proposal.technicalDueAt ? new Date(proposal.technicalDueAt) : null);
+                            setAssignBdDueAt(proposal.bdDueAt ? new Date(proposal.bdDueAt) : null);
+                            setAssignPartnerDueAt(proposal.partnerDueAt ? new Date(proposal.partnerDueAt) : null);
                           }}
                         />
                       </View>
@@ -402,15 +454,27 @@ export function GovernanceScreen() {
                             <Chip key={person.id} label={person.name} selected={assignPartnerId === person.id} onPress={() => setAssignPartnerId(person.id)} />
                           ))}
                         </View>
+                        <Text style={styles.label}>Timelines</Text>
+                        <DateField label="Team Lead deadline" value={assignTechnicalDueAt} onChange={setAssignTechnicalDueAt} />
+                        <DateField label="BD deadline" value={assignBdDueAt} onChange={setAssignBdDueAt} />
+                        <DateField label="Partner deadline" value={assignPartnerDueAt} onChange={setAssignPartnerDueAt} />
+                        <Text style={styles.rowMeta}>Reminders are sent 24 hours and 12 hours before each deadline.</Text>
                         <View style={styles.actions}>
                           <Button title="Save team" size="sm" onPress={() => assignTeam(proposal)} disabled={!assignTechnicalId || !assignBdId} />
                           <Button title="Cancel" size="sm" variant="ghost" onPress={() => setAssignmentProposalId(null)} />
                         </View>
                       </View>
                     ) : null}
-                    {proposal.revisions.length === 0 ? <Text style={styles.rowMeta}>No revisions yet.</Text> : proposal.revisions.slice(0, 3).map((revision) => (
+                    {proposal.revisions.length === 0 ? <Text style={styles.rowMeta}>Proposal not started.</Text> : proposal.revisions.slice(0, 1).map((revision) => (
                       <View key={revision.id} style={styles.revision}>
-                        <Text style={styles.revisionTitle}>Revision {revision.revisionNumber} - {PROPOSAL_STATUS_LABELS[revision.status]}</Text>
+                        <View style={styles.between}>
+                          <Text style={styles.revisionTitle}>Proposal - {PROPOSAL_STATUS_LABELS[revision.status]}</Text>
+                          {proposal.revisions.length > 1 &&
+                          revision.status !== "SUBMITTED" &&
+                          (user?.id === proposal.bdOwnerId || user?.isAdmin === true || user?.role === "MARKETING_BD") ? (
+                            <Button title="Delete revision" size="sm" variant="ghost" onPress={() => deleteRevision(revision)} />
+                          ) : null}
+                        </View>
                         <Text style={styles.rowMeta}>{WORKFLOW_LABELS[revision.workflowStage] ?? revision.workflowStage}</Text>
                         {revision.returnReason ? <Text style={styles.warning}>Returned: {revision.returnReason}</Text> : null}
                         {revision.approvalInvalidationReason ? <Text style={styles.warning}>{revision.approvalInvalidationReason}</Text> : null}
@@ -422,22 +486,36 @@ export function GovernanceScreen() {
                             title: "Team Lead - Technical Proposal Review",
                             owner: proposal.technicalOwner?.name,
                             canToggle:
-                              user?.id === proposal.technicalOwnerId &&
-                              ["TECHNICAL_PREPARATION", "RETURNED_TO_TECHNICAL"].includes(revision.workflowStage),
+                              (user?.id === proposal.technicalOwnerId &&
+                                ["TECHNICAL_PREPARATION", "RETURNED_TO_TECHNICAL"].includes(revision.workflowStage)) ||
+                              (user?.id === proposal.bdOwnerId && revision.workflowStage === "BD_QUALITY_REVIEW") ||
+                              user?.isAdmin === true ||
+                              user?.role === "MARKETING_BD",
                           },
                           {
                             key: "BD" as const,
                             title: "Business Development - Proposal Review and Submission",
                             owner: proposal.bdOwner?.name,
-                            canToggle: user?.id === proposal.bdOwnerId && revision.workflowStage === "BD_QUALITY_REVIEW",
+                            canToggle:
+                              (user?.id === proposal.bdOwnerId && revision.workflowStage === "BD_QUALITY_REVIEW") ||
+                              user?.isAdmin === true ||
+                              user?.role === "MARKETING_BD",
                           },
                           {
                             key: "PARTNER" as const,
                             title: "Partner - Final Review and Approval",
                             owner: proposal.opportunity?.signingPartner?.name,
-                            canToggle: isPartner && revision.workflowStage === "PARTNER_SIGNOFF",
+                            canToggle:
+                              (isProposalSigningPartner(proposal, user) && revision.workflowStage === "PARTNER_SIGNOFF") ||
+                              user?.isAdmin === true ||
+                              user?.role === "MARKETING_BD",
                           },
-                        ]).map((group) => {
+                        ]).filter((group) => {
+                          if (seesWholeProposalChecklist(proposal, user)) return true;
+                          if (user?.id === proposal.technicalOwnerId) return group.key === "TEAM_LEAD";
+                          if (isProposalSigningPartner(proposal, user)) return group.key === "PARTNER";
+                          return false;
+                        }).map((group) => {
                           const items = revision.checklistItems.filter((item) => checklistResponsibility(item) === group.key);
                           if (!items.length) return null;
                           const completed = items.filter((item) => ["COMPLETE", "REVIEWED", "NOT_APPLICABLE"].includes(item.status)).length;
@@ -503,7 +581,7 @@ export function GovernanceScreen() {
                               </>
                             ) : null}
 
-                            {revision.workflowStage === "PARTNER_SIGNOFF" && isPartner ? (
+                            {revision.workflowStage === "PARTNER_SIGNOFF" && isProposalSigningPartner(proposal, user) ? (
                               <>
                                 <TextField label="Partner comment" value={workflowComment} onChangeText={setWorkflowComment} multiline />
                                 <View style={styles.actions}>
@@ -526,7 +604,7 @@ export function GovernanceScreen() {
                               </View>
                             ) : null}
 
-                            {revision.workflowStage === "PARTNER_SIGNOFF" && !isPartner ? <Text style={styles.rowMeta}>Waiting for the signing Partner.</Text> : null}
+                            {revision.workflowStage === "PARTNER_SIGNOFF" && !isProposalSigningPartner(proposal, user) ? <Text style={styles.rowMeta}>Waiting for the signing Partner.</Text> : null}
                             {revision.workflowStage === "BD_QUALITY_REVIEW" && user?.id !== proposal.bdOwnerId ? <Text style={styles.rowMeta}>Waiting for the BD owner's quality review.</Text> : null}
                             {["TECHNICAL_PREPARATION", "RETURNED_TO_TECHNICAL"].includes(revision.workflowStage) && user?.id !== proposal.technicalOwnerId ? <Text style={styles.rowMeta}>Waiting for the team lead.</Text> : null}
                           </>

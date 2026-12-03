@@ -905,7 +905,8 @@ function PipelineDetail({ id, onClose }: PipelineDetailProps) {
   async function submitTransition() {
     if (!token || !detail || !target) return;
 
-    if (!reason.trim()) {
+    const reasonRequired = !(detail.stage === "LEAD" && target === "PROPOSAL");
+    if (reasonRequired && !reason.trim()) {
       Alert.alert("Reason required", "Every stage change needs a reason (BR-010).");
       return;
     }
@@ -938,7 +939,7 @@ function PipelineDetail({ id, onClose }: PipelineDetailProps) {
         method: "POST",
         body: JSON.stringify({
           toStage: target,
-          reason: reason.trim(),
+          ...(reasonRequired ? { reason: reason.trim() } : {}),
           ...(target === "WON"
             ? { amount: Number(amount), businessType, signingPartnerId }
             : {}),
@@ -1130,6 +1131,8 @@ function PipelineDetail({ id, onClose }: PipelineDetailProps) {
   const followUpOptional = target === "AWAITING_FEEDBACK";
   const followUpLabel = followUpOptional ? "Follow-up date (optional)" : "Revisit date";
   const needsLostReason = target === "LOST";
+  // LEAD -> PROPOSAL is the normal next step, so it does not ask for a reason.
+  const reasonRequired = !(detail.stage === "LEAD" && target === "PROPOSAL");
 
   // A deadline is only meaningful while the draft is still being written, so
   // the control hides itself once the proposal is out. NOT_SUBMITTED stays
@@ -1624,12 +1627,14 @@ function PipelineDetail({ id, onClose }: PipelineDetailProps) {
                   </Text>
                 </View>
 
-                <TextFieldForm
-                  label="Reason for the change"
-                  value={reason}
-                  onChangeText={setReason}
-                  placeholder="e.g. Partner approved terms"
-                />
+                {reasonRequired ? (
+                  <TextFieldForm
+                    label="Reason for the change"
+                    value={reason}
+                    onChangeText={setReason}
+                    placeholder="e.g. Partner approved terms"
+                  />
+                ) : null}
 
                 {target === "AWAITING_FEEDBACK" ? (
                   <>

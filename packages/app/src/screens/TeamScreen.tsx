@@ -19,11 +19,9 @@ import {
   type ReportPeriod,
   type ReportingBreakdown,
   type Role,
-  type StaffUser,
   type UserLite,
   REPORT_PERIOD_LABELS,
   REPORT_PERIODS,
-  isOwnerEligible,
   tokens,
 } from "@crm/core";
 
@@ -103,7 +101,7 @@ export function TeamScreen() {
   const [period, setPeriod] = useState<ReportPeriod>("all");
   const [dimKey, setDimKey] = useState<DimKey>("members");
   const [breakdown, setBreakdown] = useState<ReportingBreakdown | null>(null);
-  const [staff, setStaff] = useState<StaffUser[]>([]);
+  const [staff, setStaff] = useState<UserLite[]>([]);
   const [departments, setDepartments] = useState<DepartmentDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -128,9 +126,9 @@ export function TeamScreen() {
       ]);
 
       setBreakdown(breakdownData);
-      // isOwnerEligible is the same predicate the API validates an owner with,
-      // so this list can never offer somebody the server would then refuse.
-      setStaff(userData.filter(isOwnerEligible));
+      // Keep every member visible. Assignment pickers narrow this list to
+      // owner-eligible roles where the API actually requires an owner.
+      setStaff(userData);
       setDepartments(departmentData);
     } catch (err) {
       console.error("Team loading error:", err);
@@ -467,7 +465,7 @@ function BreakdownBody({ row }: BreakdownCardProps) {
 }
 
 type MemberCardProps = {
-  member: StaffUser | null;
+  member: UserLite | null;
   period: ReportPeriod;
   assignedProspectCount: number;
   name: string;
@@ -539,6 +537,11 @@ function MemberCard({
             {roleLine} · {deptLine}
           </Text>
           <Text style={styles.headBadge}>Assigned prospects: {assignedProspectCount}</Text>
+          {row.proposalAssignedCount !== undefined ? (
+            <Text style={styles.headBadge}>
+              Proposals: {row.proposalAssignedCount} assigned · {row.proposalSubmittedCount ?? 0} submitted · {row.proposalApprovedCount ?? 0} approved
+            </Text>
+          ) : null}
           {member?.isAdmin ? (
             <Text style={styles.adminBadge}>Administrator</Text>
           ) : null}
@@ -609,7 +612,7 @@ function MemberCard({
 
 type DepartmentCardProps = {
   department: DepartmentDetail;
-  members: StaffUser[];
+  members: UserLite[];
   /**
    * The department's reporting row, absent when it has recorded no activity.
    * Optional rather than defaulted to zeros because a fabricated row of zeros

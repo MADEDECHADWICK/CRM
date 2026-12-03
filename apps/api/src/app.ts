@@ -19,6 +19,9 @@ import { enterpriseOpportunityRouter } from "./modules/opportunities/enterpriseO
 import { accountGovernanceRouter } from "./modules/organizations/accountGovernance.routes";
 import { exportsRouter } from "./modules/exports/exports.routes";
 import { managementReportingRouter } from "./modules/reporting/management.routes";
+import { notificationsRouter } from "./modules/notifications/notifications.routes";
+import { runReminderSweep } from "./modules/notifications/reminderSweep";
+import { processEmailQueue } from "./lib/emailDelivery";
 import {
   runSweepAtStartup,
   sweepOverdueProposals,
@@ -56,6 +59,7 @@ app.use("/opportunities", opportunitiesRouter);
 app.use("/reporting", managementReportingRouter);
 app.use("/reporting", reportingRouter);
 app.use("/followups", followupsRouter);
+app.use("/notifications", notificationsRouter);
 app.use("/notes", notesRouter);
 app.use("/users", usersRouter);
 app.use("/departments", departmentsRouter);
@@ -142,8 +146,47 @@ const port = Number(process.env.PORT ?? process.env.API_PORT ?? 4000);
  * second run finds nothing left to breach.
  */
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+const EMAIL_INTERVAL_MS = 60 * 1000;
+const REMINDER_INTERVAL_MS = 60 * 60 * 1000;
+
+let emailRunning = false;
+async function deliverQueuedEmails() {
+  if (emailRunning) return;
+  emailRunning = true;
+  try {
+    const result = await processEmailQueue();
+    if (!result.skipped && (result.sent || result.failed)) {
+      console.log(`[email] sent ${result.sent} notification(s), failed ${result.failed}`);
+    }
+  } catch (error) {
+    console.error("[email] queue failed:", error);
+  } finally {
+    emailRunning = false;
+  }
+}
+
+let remindersRunning = false;
+async function sweepReminders() {
+  if (remindersRunning) return;
+  remindersRunning = true;
+  try {
+    const result = await runReminderSweep();
+    if (result.queued) console.log(`[reminders] queued ${result.queued} reminder(s)`);
+  } catch (error) {
+    console.error("[reminders] sweep failed:", error);
+  } finally {
+    remindersRunning = false;
+  }
+}
 
 void runSweepAtStartup();
+void deliverQueuedEmails();
+void sweepReminders();
+
+const emailTimer = setInterval(() => void deliverQueuedEmails(), EMAIL_INTERVAL_MS);
+emailTimer.unref();
+const reminderTimer = setInterval(() => void sweepReminders(), REMINDER_INTERVAL_MS);
+reminderTimer.unref();
 
 const sweepTimer = setInterval(() => {
   void sweepOverdueProposals()

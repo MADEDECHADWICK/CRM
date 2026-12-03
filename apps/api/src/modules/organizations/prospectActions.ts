@@ -1,5 +1,6 @@
 import { canManageStaff, canCreateProspect, canReassignProspect, canReceiveProspect, isOwnerEligible, type Role } from "@crm/core";
 import type { Prisma } from "../../../generated/prisma/client";
+import { queueNotification } from "../../lib/audit";
 import { ensureProspectOpportunity } from "./prospectPipeline";
 
 type Actor = { id: string; role: Role; isAdmin?: boolean };
@@ -39,7 +40,7 @@ export async function assignAccount(tx: Prisma.TransactionClient, actor: Actor, 
   if (!admin && actor.role !== "PARTNER") throw new ProspectError(403, "FORBIDDEN", "Only administrators and Partners can assign prospects.");
   const where = { id: organizationId, ...(!admin ? { assignedToId: actor.id } : {}) };
   const org = await tx.organization.findUnique({ where,
-    select: { assignedToId: true, isExistingClient: true, opportunities: { where: { stage: "WON" }, select: { id: true }, take: 1 } } });
+    select: { name: true, assignedToId: true, isExistingClient: true, opportunities: { where: { stage: "WON" }, select: { id: true }, take: 1 } } });
   if (!org) throw new ProspectError(404, "NOT_FOUND", "Account not found.");
   const client = org.isExistingClient || org.opportunities.length > 0;
   if (!admin && (client || !canReassignProspect(actor, org.assignedToId))) throw new ProspectError(403, "FORBIDDEN", "Partners can reassign only prospects assigned to them. Client assignments are managed by administrators.");
@@ -47,6 +48,17 @@ export async function assignAccount(tx: Prisma.TransactionClient, actor: Actor, 
   if (kind === "client" && !client) throw new ProspectError(409, "NOT_A_CLIENT", "This account is a prospect.");
   const data = await assignmentData(tx, actor, assignedToId, assignedDepartmentId, client);
   const updated = await tx.organization.update({ where, data, include: assignmentInclude });
+  if (!client && assignedToId && assignedToId !== actor.id && assignedToId !== org.assignedToId) {
+    const reassigned = !!org.assignedToId;
+    await queueNotification(tx, {
+      userId: assignedToId,
+      type: reassigned ? "PROSPECT_REASSIGNED" : "PROSPECT_ASSIGNED",
+      title: reassigned ? "Prospect reassigned to you" : "Prospect assigned to you",
+      body: `${org.name} has been ${reassigned ? "reassigned" : "assigned"} to you. Open Prospects to review the account and next action.`,
+      entityType: "Organization",
+      entityId: updated.id,
+    });
+  }
   if (assignedToId !== null || assignedDepartmentId !== null) {
     await ensureProspectOpportunity(tx, actor, updated.id, assignedToId, assignedDepartmentId);
   }
@@ -87,6 +99,16 @@ export async function createProspect(tx: Prisma.TransactionClient, actor: Actor,
   }, 0);
   const created = await tx.organization.create({ data: { ...fields, ...assignment,
     clientNumber: `CL-${String(max + 1).padStart(4, "0")}` }, include: assignmentInclude });
+  if (created.assignedToId && created.assignedToId !== actor.id) {
+    await queueNotification(tx, {
+      userId: created.assignedToId,
+      type: "PROSPECT_ASSIGNED",
+      title: "Prospect assigned to you",
+      body: `${created.name} has been assigned to you. Open Prospects to review the account and next action.`,
+      entityType: "Organization",
+      entityId: created.id,
+    });
+  }
   if (created.assignedToId || created.assignedDepartmentId) {
     await ensureProspectOpportunity(
       tx,

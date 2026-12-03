@@ -112,9 +112,19 @@ usersRouter.post("/", async (req: AuthedRequest, res) => {
     });
   }
 
-  if (parsed.data.departmentId) {
+  let departmentId = parsed.data.departmentId;
+  if (parsed.data.role === "PROPOSAL_COORDINATOR" || (parsed.data.role === "MARKETING_BD" && !departmentId)) {
+    const businessDevelopment = await prisma.department.upsert({
+      where: { name: "Business Development" },
+      update: {},
+      create: { name: "Business Development", description: "Business development, marketing and proposal support." },
+    });
+    departmentId = parsed.data.role === "PROPOSAL_COORDINATOR" ? businessDevelopment.id : departmentId ?? businessDevelopment.id;
+  }
+
+  if (departmentId) {
     const department = await prisma.department.findUnique({
-      where: { id: parsed.data.departmentId },
+      where: { id: departmentId },
     });
     if (!department) {
       return res.status(400).json({
@@ -141,7 +151,7 @@ usersRouter.post("/", async (req: AuthedRequest, res) => {
       role: parsed.data.role,
       isAdmin: parsed.data.isAdmin ?? false,
       passwordHash: bcrypt.hashSync(parsed.data.password, 10),
-      departmentId: parsed.data.departmentId,
+      departmentId,
       supervisorPartnerId: parsed.data.supervisorPartnerId,
     },
     select: SELECT_FIELDS,

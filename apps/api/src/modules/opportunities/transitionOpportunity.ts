@@ -14,7 +14,7 @@ type TransitionInput = {
   opportunityId: string;
   toStage: Stage;
   changedById: string;
-  reason: string;        // REQUIRED on every transition — BR-010, stored on StageHistoryEntry
+  reason?: string;       // Required except for the normal LEAD -> PROPOSAL step — BR-010, stored on StageHistoryEntry
   amount?: number;       // required specifically when toStage is WON
   revisitAt?: Date;      // required specifically when toStage is DEFERRED
   lostReason?: string;   // optional structured reason when toStage is LOST (BR-007)
@@ -36,9 +36,6 @@ export async function transitionOpportunity(input: TransitionInput, transaction?
   const { opportunityId, toStage, changedById, reason, amount, revisitAt, lostReason, submissionType, businessType, signingPartnerId } = input;
 
   // Field-level validation before touching the database.
-  if (!reason || !reason.trim()) {
-    throw new TransitionRejected("A reason explaining this decision is required.");
-  }
   if (toStage === "WON" && (amount === undefined || amount <= 0)) {
     throw new TransitionRejected("Amount is required to mark an opportunity Won.");
   }
@@ -76,6 +73,14 @@ export async function transitionOpportunity(input: TransitionInput, transaction?
 
     if (!canTransition(current.stage, toStage)) {
       throw new TransitionRejected(`Cannot move an opportunity from ${current.stage} directly to ${toStage}.`);
+    }
+
+    // The normal LEAD -> PROPOSAL step is the workflow advancing, not a
+    // judgement call, so it needs no user-written justification. Every other
+    // transition still owes one.
+    const effectiveReason = reason?.trim() || (current.stage === "LEAD" && toStage === "PROPOSAL" ? "Moved to proposal." : "");
+    if (!effectiveReason) {
+      throw new TransitionRejected("A reason explaining this decision is required.");
     }
 
     // BR-020: completeness is gated on the moment the firm is about to
@@ -187,7 +192,7 @@ export async function transitionOpportunity(input: TransitionInput, transaction?
         fromStage: current.stage,
         toStage,
         changedById,
-        reason: reason.trim(),
+        reason: effectiveReason,
         actorType: "USER",
       },
     });

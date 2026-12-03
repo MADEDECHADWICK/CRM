@@ -4,6 +4,7 @@ import type { Prisma } from "../../../generated/prisma/client";
 import { prisma } from "../../lib/prisma";
 import { requireAuth, AuthedRequest, scopedOpportunity, opportunityScope } from "../../middleware/authorize";
 import { recordAudit, getSetting, queueNotification } from "../../lib/audit";
+import { formatNairobiDateTime } from "../../lib/format";
 import {
   CHECKLIST_ITEM_STATUSES,
   CONFIG_KEYS,
@@ -68,6 +69,19 @@ async function scopedProposal(
       revisions: { orderBy: { revisionNumber: "desc" } },
     },
   });
+}
+
+function proposalAssignmentWhere(user: AuthedRequest["user"]): Prisma.ProposalWhereInput {
+  if (!user) return { id: "never-matches" };
+  if (isGroupCommercialOversight(user.role, user.isAdmin)) return {};
+  return {
+    OR: [
+      { createdById: user.id },
+      { technicalOwnerId: user.id },
+      { bdOwnerId: user.id },
+      { opportunity: { is: { signingPartnerId: user.id } } },
+    ],
+  };
 }
 
 function snapshotOf(revision: {
@@ -281,7 +295,7 @@ proposalsRouter.get("/opportunities/:id/proposals", async (req: AuthedRequest, r
   if (!params.success) return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: params.error.message } });
   if (!await scopedOpportunity(req.user, params.data.id)) return res.status(404).json({ success: false, error: { code: "NOT_FOUND", message: "Opportunity not found or not in your scope." } });
   const rows = await prisma.proposal.findMany({
-    where: { opportunityId: params.data.id },
+    where: { opportunityId: params.data.id, ...proposalAssignmentWhere(req.user) },
     include: {
       technicalOwner: { select: { id: true, name: true, role: true } },
       bdOwner: { select: { id: true, name: true, role: true } },
@@ -324,9 +338,18 @@ const assignmentSchema = z.object({
   technicalOwnerId: uuid.nullable().optional(),
   bdOwnerId: uuid.nullable().optional(),
   signingPartnerId: uuid.nullable().optional(),
+  technicalDueAt: z.string().datetime().nullable().optional(),
+  bdDueAt: z.string().datetime().nullable().optional(),
+  partnerDueAt: z.string().datetime().nullable().optional(),
 }).refine(
-  (value) => value.technicalOwnerId !== undefined || value.bdOwnerId !== undefined || value.signingPartnerId !== undefined,
-  "Choose at least one assignment."
+  (value) =>
+    value.technicalOwnerId !== undefined ||
+    value.bdOwnerId !== undefined ||
+    value.signingPartnerId !== undefined ||
+    value.technicalDueAt !== undefined ||
+    value.bdDueAt !== undefined ||
+    value.partnerDueAt !== undefined,
+  "Choose at least one assignment or deadline."
 );
 
 proposalsRouter.patch("/proposals/:id/assignment", async (req: AuthedRequest, res) => {
@@ -361,12 +384,31 @@ proposalsRouter.patch("/proposals/:id/assignment", async (req: AuthedRequest, re
     }
   }
 
+  const nextTechnicalDueAt = body.data.technicalDueAt === undefined
+    ? proposal.technicalDueAt
+    : body.data.technicalDueAt ? new Date(body.data.technicalDueAt) : null;
+  const nextBdDueAt = body.data.bdDueAt === undefined
+    ? proposal.bdDueAt
+    : body.data.bdDueAt ? new Date(body.data.bdDueAt) : null;
+  const nextPartnerDueAt = body.data.partnerDueAt === undefined
+    ? proposal.partnerDueAt
+    : body.data.partnerDueAt ? new Date(body.data.partnerDueAt) : null;
+  if (nextTechnicalDueAt && nextBdDueAt && nextTechnicalDueAt > nextBdDueAt) {
+    return res.status(400).json({ success: false, error: { code: "INVALID_TIMELINE", message: "The BD deadline must be after the Team Lead deadline." } });
+  }
+  if (nextBdDueAt && nextPartnerDueAt && nextBdDueAt > nextPartnerDueAt) {
+    return res.status(400).json({ success: false, error: { code: "INVALID_TIMELINE", message: "The Partner deadline must be after the BD deadline." } });
+  }
+
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.proposal.update({
       where: { id: proposal.id },
       data: {
         ...(body.data.technicalOwnerId !== undefined ? { technicalOwnerId: body.data.technicalOwnerId } : {}),
         ...(body.data.bdOwnerId !== undefined ? { bdOwnerId: body.data.bdOwnerId } : {}),
+        ...(body.data.technicalDueAt !== undefined ? { technicalDueAt: nextTechnicalDueAt } : {}),
+        ...(body.data.bdDueAt !== undefined ? { bdDueAt: nextBdDueAt } : {}),
+        ...(body.data.partnerDueAt !== undefined ? { partnerDueAt: nextPartnerDueAt } : {}),
       },
       include: {
         technicalOwner: { select: { id: true, name: true, role: true } },
@@ -376,14 +418,28 @@ proposalsRouter.patch("/proposals/:id/assignment", async (req: AuthedRequest, re
     if (body.data.signingPartnerId !== undefined) {
       await tx.opportunity.update({ where: { id: proposal.opportunity.id }, data: { signingPartnerId: body.data.signingPartnerId } });
     }
+    const signingPartnerId = body.data.signingPartnerId ?? proposal.opportunity.signingPartnerId;
     await recordAudit(tx, {
       actorId: req.user!.id,
       action: "UPDATE",
       entityType: "Proposal",
       entityId: proposal.id,
       summary: "Proposal team assigned",
-      before: { technicalOwnerId: proposal.technicalOwnerId, bdOwnerId: proposal.bdOwnerId },
-      after: { technicalOwnerId: row.technicalOwnerId, bdOwnerId: row.bdOwnerId, signingPartnerId: body.data.signingPartnerId ?? proposal.opportunity.signingPartnerId },
+      before: {
+        technicalOwnerId: proposal.technicalOwnerId,
+        bdOwnerId: proposal.bdOwnerId,
+        technicalDueAt: proposal.technicalDueAt,
+        bdDueAt: proposal.bdDueAt,
+        partnerDueAt: proposal.partnerDueAt,
+      },
+      after: {
+        technicalOwnerId: row.technicalOwnerId,
+        bdOwnerId: row.bdOwnerId,
+        signingPartnerId,
+        technicalDueAt: row.technicalDueAt,
+        bdDueAt: row.bdDueAt,
+        partnerDueAt: row.partnerDueAt,
+      },
     });
 
     if (row.technicalOwnerId) {
@@ -391,9 +447,9 @@ proposalsRouter.patch("/proposals/:id/assignment", async (req: AuthedRequest, re
         userId: row.technicalOwnerId,
         type: "PROPOSAL_TECHNICAL_ASSIGNED",
         title: "You are the team lead on a proposal",
-        body: `Prepare the technical proposal for ${proposal.opportunity.title}, then confirm technical completion.`,
-        entityType: "Opportunity",
-        entityId: proposal.opportunity.id,
+        body: `Prepare the technical proposal for ${proposal.opportunity.title}, then confirm technical completion.${row.technicalDueAt ? `\nDeadline: ${formatNairobiDateTime(row.technicalDueAt)}` : ""}`,
+        entityType: "Proposal",
+        entityId: proposal.id,
       });
     }
     if (row.bdOwnerId) {
@@ -401,9 +457,19 @@ proposalsRouter.patch("/proposals/:id/assignment", async (req: AuthedRequest, re
         userId: row.bdOwnerId,
         type: "PROPOSAL_BD_ASSIGNED",
         title: "You are the BD owner on a proposal",
-        body: `Complete the Proposal Quality Review Checklist for ${proposal.opportunity.title} after the team lead confirms technical completion.`,
-        entityType: "Opportunity",
-        entityId: proposal.opportunity.id,
+        body: `Complete the Proposal Quality Review Checklist for ${proposal.opportunity.title} after the team lead confirms technical completion.${row.bdDueAt ? `\nDeadline: ${formatNairobiDateTime(row.bdDueAt)}` : ""}`,
+        entityType: "Proposal",
+        entityId: proposal.id,
+      });
+    }
+    if (signingPartnerId) {
+      await queueNotification(tx, {
+        userId: signingPartnerId,
+        type: "PROPOSAL_PARTNER_ASSIGNED",
+        title: "You are the signing Partner on a proposal",
+        body: `Review and sign off the proposal for ${proposal.opportunity.title} after BD quality review.${row.partnerDueAt ? `\nDeadline: ${formatNairobiDateTime(row.partnerDueAt)}` : ""}`,
+        entityType: "Proposal",
+        entityId: proposal.id,
       });
     }
     return row;
@@ -483,6 +549,42 @@ proposalsRouter.post("/proposals/:id/revisions", async (req: AuthedRequest, res)
     return revision;
   });
   res.status(201).json({ success: true, data: row });
+});
+
+proposalsRouter.delete("/proposal-revisions/:id", async (req: AuthedRequest, res) => {
+  const params = idParam.safeParse(req.params);
+  if (!params.success) return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: params.error.message } });
+  const revision = await scopedRevision(req.user, params.data.id);
+  if (!revision) return res.status(404).json({ success: false, error: { code: "NOT_FOUND", message: "Proposal revision not found or not in your scope." } });
+  if (!isGroupCommercialOversight(req.user!.role, req.user!.isAdmin) && revision.proposal.bdOwnerId !== req.user!.id) {
+    return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only the BD owner or group oversight can delete a revision." } });
+  }
+  if (revision.status === "SUBMITTED" || revision.submissions.length) {
+    return res.status(409).json({ success: false, error: { code: "REVISION_LOCKED", message: "A submitted revision cannot be deleted." } });
+  }
+  const count = await prisma.proposalRevision.count({ where: { proposalId: revision.proposalId } });
+  if (count <= 1) {
+    return res.status(409).json({ success: false, error: { code: "ONLY_REVISION", message: "The only proposal state cannot be deleted." } });
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.proposalRevision.delete({ where: { id: revision.id } });
+    const latest = await tx.proposalRevision.findFirst({
+      where: { proposalId: revision.proposalId },
+      orderBy: { revisionNumber: "desc" },
+      select: { revisionNumber: true },
+    });
+    await tx.proposal.update({ where: { id: revision.proposalId }, data: { currentRevisionNumber: latest?.revisionNumber ?? 0 } });
+    await recordAudit(tx, {
+      actorId: req.user!.id,
+      action: "ARCHIVE",
+      entityType: "ProposalRevision",
+      entityId: revision.id,
+      summary: `Proposal revision ${revision.revisionNumber} deleted`,
+      before: { revisionNumber: revision.revisionNumber, status: revision.status },
+    });
+  });
+  res.json({ success: true, data: { id: revision.id } });
 });
 
 proposalsRouter.get("/proposal-revisions/:id", async (req: AuthedRequest, res) => {
@@ -658,11 +760,11 @@ proposalsRouter.post("/proposal-revisions/:id/bd-review", async (req: AuthedRequ
     if (!sendToPartner && revision.proposal.technicalOwnerId) {
       await queueNotification(tx, {
         userId: revision.proposal.technicalOwnerId,
-        type: "PROPOSAL_RETURNED_TO_TECHNICAL",
-        title: "Proposal returned for technical changes",
-        body: body.data.comment?.trim() || "Review the proposal and make the requested changes.",
-        entityType: "Opportunity",
-        entityId: revision.proposal.opportunity.id,
+        type: "PROPOSAL_CHECKLIST_RETURNED",
+        title: "Proposal checklist returned for correction",
+        body: `The proposal "${revision.proposal.opportunity.title}" was returned to you for technical correction.\n\nNote: ${body.data.comment?.trim() || "Review the proposal and make the requested changes."}`,
+        entityType: "Proposal",
+        entityId: revision.proposalId,
       });
     }
     return row;
@@ -779,11 +881,11 @@ proposalsRouter.post("/proposal-revisions/:id/partner-signoff", async (req: Auth
     if (target) {
       await queueNotification(tx, {
         userId: target,
-        type: returnToBd ? "PROPOSAL_RETURNED_TO_BD" : "PROPOSAL_RETURNED_TO_TECHNICAL",
+        type: "PROPOSAL_CHECKLIST_RETURNED",
         title: returnToBd ? "Partner returned proposal for quality review" : "Partner returned proposal for technical changes",
-        body: body.data.comment!.trim(),
-        entityType: "Opportunity",
-        entityId: revision.proposal.opportunity.id,
+        body: `The proposal "${revision.proposal.opportunity.title}" was returned to you for correction.\n\nNote: ${body.data.comment!.trim()}`,
+        entityType: "Proposal",
+        entityId: revision.proposalId,
       });
     }
     return { blocked: false as const, revision: row };
@@ -889,26 +991,34 @@ proposalsRouter.patch("/proposal-revisions/:id/checklist/:itemId", async (req: A
     return res.status(409).json({ success: false, error: { code: "REVISION_LOCKED", message: "A submitted revision's checklist cannot be changed." } });
   }
   const responsibility = responsibilityOf(item);
+  const oversight = isGroupCommercialOversight(req.user!.role, req.user!.isAdmin);
+  const isTechnicalOwner = revision.proposal.technicalOwnerId === req.user!.id;
+  const isBdOwner = revision.proposal.bdOwnerId === req.user!.id;
+  const isSigningPartner =
+    req.user!.role === "PARTNER" &&
+    (!revision.proposal.opportunity.signingPartnerId || revision.proposal.opportunity.signingPartnerId === req.user!.id);
+  const inTechnicalStage = ["TECHNICAL_PREPARATION", "RETURNED_TO_TECHNICAL"].includes(revision.workflowStage);
+  const inBdStage = revision.workflowStage === "BD_QUALITY_REVIEW";
+  const inPartnerStage = revision.workflowStage === "PARTNER_SIGNOFF";
+
+  // BD sees the whole checklist, but can only correct technical items while
+  // doing quality review. Partner sees and completes only the Partner section.
+  // A check is reversible until submission so a reviewer can send work back
+  // with a note instead of creating another revision.
   if (responsibility === "TEAM_LEAD") {
-    if (revision.proposal.technicalOwnerId !== req.user!.id) {
-      return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only the assigned Team Lead can complete the technical checklist." } });
-    }
-    if (!["TECHNICAL_PREPARATION", "RETURNED_TO_TECHNICAL"].includes(revision.workflowStage)) {
-      return res.status(409).json({ success: false, error: { code: "WRONG_WORKFLOW_STAGE", message: "The Team Lead checklist is not open at this stage." } });
+    const allowed = oversight || (isTechnicalOwner && inTechnicalStage) || (isBdOwner && inBdStage);
+    if (!allowed) {
+      return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only the assigned Team Lead or the reviewing BD owner can change the technical checklist." } });
     }
   } else if (responsibility === "BD") {
-    if (revision.proposal.bdOwnerId !== req.user!.id && !isGroupCommercialOversight(req.user!.role, req.user!.isAdmin)) {
-      return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only the assigned BD owner can complete the BD checklist." } });
-    }
-    if (revision.workflowStage !== "BD_QUALITY_REVIEW") {
-      return res.status(409).json({ success: false, error: { code: "WRONG_WORKFLOW_STAGE", message: "The BD checklist is not open at this stage." } });
+    const allowed = oversight || (isBdOwner && inBdStage);
+    if (!allowed) {
+      return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only the assigned BD owner can change the BD checklist." } });
     }
   } else {
-    if (req.user!.role !== "PARTNER") {
-      return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only the signing Partner can complete the Partner checklist." } });
-    }
-    if (revision.workflowStage !== "PARTNER_SIGNOFF") {
-      return res.status(409).json({ success: false, error: { code: "WRONG_WORKFLOW_STAGE", message: "The Partner checklist is not open at this stage." } });
+    const allowed = oversight || (isSigningPartner && inPartnerStage);
+    if (!allowed) {
+      return res.status(403).json({ success: false, error: { code: "FORBIDDEN", message: "Only the signing Partner can change the Partner checklist." } });
     }
   }
   if (body.data.status === "REVIEWED" && !canReviewProposalRole(req.user!.role)) {
@@ -925,8 +1035,7 @@ proposalsRouter.patch("/proposal-revisions/:id/checklist/:itemId", async (req: A
         responsibleUserId: body.data.responsibleUserId ?? item.responsibleUserId,
         ...(body.data.status === "COMPLETE" || body.data.status === "REVIEWED" || body.data.status === "NOT_APPLICABLE"
           ? { completedAt: item.completedAt ?? now, completedById: item.completedById ?? req.user!.id }
-          : {}),
-        ...(body.data.status === "REVIEWED" ? { reviewedAt: now, reviewedById: req.user!.id } : {}),
+          : { completedAt: null, completedById: null, reviewedAt: null, reviewedById: null }),
       },
     });
     await recordAudit(tx, { actorId: req.user!.id, action: "UPDATE", entityType: "ProposalChecklistItem", entityId: updated.id, summary: `Checklist item ${updated.code} set to ${updated.status}`, before: item, after: updated });

@@ -15,6 +15,7 @@ import { FollowupsScreen } from "../screens/FollowupsScreen";
 import { ReportsScreen } from "../screens/ReportsScreen";
 import { TeamScreen } from "../screens/TeamScreen";
 import { GovernanceScreen } from "../screens/GovernanceScreen";
+import { NotificationsScreen } from "../screens/NotificationsScreen";
 
 type ScreenName =
   | "HOME"
@@ -23,6 +24,7 @@ type ScreenName =
   | "CONTACTS"
   | "PIPELINE"
   | "FOLLOWUPS"
+  | "NOTIFICATIONS"
   | "REPORTS"
   | "GOVERNANCE"
   | "TEAM";
@@ -37,7 +39,8 @@ function buildScreens(user: {
     { key: "CLIENTS" as const, label: "Clients", icon: IconSet.Building },
     { key: "CONTACTS" as const, label: "Contacts", icon: IconSet.Person },
     { key: "PIPELINE" as const, label: "Pipeline", icon: IconSet.Pipeline },
-    { key: "FOLLOWUPS" as const, label: "Follow-ups", icon: IconSet.Bell },
+    { key: "FOLLOWUPS" as const, label: "Follow-ups", icon: IconSet.Calendar },
+    { key: "NOTIFICATIONS" as const, label: "Alerts", icon: IconSet.Bell },
     { key: "REPORTS" as const, label: "Reports", icon: IconSet.Chart },
     { key: "GOVERNANCE" as const, label: "Proposals", icon: IconSet.Doc },
     ...(user?.role === "MARKETING_BD" || user?.role === "IT_ADMIN" || user?.isAdmin
@@ -107,6 +110,10 @@ export function AppNavigator() {
 
     case "FOLLOWUPS":
       content = <FollowupsScreen />;
+      break;
+
+    case "NOTIFICATIONS":
+      content = <NotificationsScreen onNavigate={setScreen} />;
       break;
 
     case "REPORTS":

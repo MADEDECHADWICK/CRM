@@ -47,7 +47,7 @@ function portfolioOrganizationScope(user: AccessUser): Prisma.OrganizationWhereI
 // explicit additions, not inferred from role.
 export function organizationScope(user: AccessUser | undefined): Prisma.OrganizationWhereInput {
   if (!user) return { id: "never-matches" };
-  if (user.role === "MARKETING_BD") return {};
+  if (user.role === "MARKETING_BD" || user.role === "PROPOSAL_COORDINATOR") return {};
   return {
     OR: [
       { assignedToId: user.id },
@@ -64,7 +64,7 @@ export function organizationScope(user: AccessUser | undefined): Prisma.Organiza
  */
 export function opportunityScope(user: AccessUser | undefined): Prisma.OpportunityWhereInput {
   if (!user) return { id: "never-matches" };
-  if (user.role === "MARKETING_BD") return {};
+  if (user.role === "MARKETING_BD" || user.role === "PROPOSAL_COORDINATOR") return {};
   return {
     OR: [
       { organization: { is: organizationScope(user) } },
@@ -120,6 +120,6 @@ export function followupScope(user: AccessUser | undefined): Prisma.FollowupWher
 
 export function prequalificationScope(user: AccessUser | undefined): Prisma.PrequalificationWhereInput {
   if (!user) return { id: "never-matches" };
-  if (user.role === "MARKETING_BD") return {};
+  if (user.role === "MARKETING_BD" || user.role === "PROPOSAL_COORDINATOR") return {};
   return { organization: { is: organizationScope(user) } };
 }

@@ -407,6 +407,10 @@ export type BreakdownRow = {
   lostValue: number;
   lostCount: number;
   activeProposalValue: number;
+  /** Proposals assigned to this member as BD owner. */
+  proposalAssignedCount?: number;
+  proposalSubmittedCount?: number;
+  proposalApprovedCount?: number;
   /** Values skipped because no valid exchange rate was available. */
   unavailableValueCount?: number;
 };

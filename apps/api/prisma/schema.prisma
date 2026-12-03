@@ -1528,6 +1528,10 @@ model Proposal {
   bdOwnerId             String?
   bdOwner               User?   @relation("ProposalBdOwner", fields: [bdOwnerId], references: [id], onDelete: SetNull)
   currentRevisionNumber Int     @default(0)
+  /// Per-role proposal checklist deadlines, set when the team is assigned.
+  technicalDueAt        DateTime?
+  bdDueAt               DateTime?
+  partnerDueAt          DateTime?
   isArchived            Boolean @default(false)
   archivedAt            DateTime?
   createdAt             DateTime @default(now())
@@ -1841,6 +1845,11 @@ model Notification {
   entityType    String?
   entityId      String?
   status        NotificationStatus @default(QUEUED)
+  /// Deduplicates scheduled reminders without sending the same alert twice.
+  dedupeKey     String? @unique
+  emailAttempts Int      @default(0)
+  emailSentAt   DateTime?
+  emailError    String?  @db.Text
   createdAt     DateTime @default(now())
   deliveredAt   DateTime?
   readAt        DateTime?
@@ -1848,6 +1857,7 @@ model Notification {
 
   @@index([userId, status])
   @@index([createdAt])
+  @@index([emailSentAt])
 }
 
 model ReportSnapshot {
