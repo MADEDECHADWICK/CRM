@@ -51,7 +51,10 @@ test("pipeline lifecycle, reminders, deadlines, reports, scope and paging work e
       assert.equal(await tx.ownerChange.count({ where: { opportunityId: deal.id } }), 1);
       assert.equal(await tx.stageHistoryEntry.count({ where: { opportunityId: deal.id, fromStage: null } }), 1);
       const move = (id: string, toStage: Stage, extra = {}) => transitionOpportunity({ opportunityId: id, changedById: partnerId, toStage, reason: "Workflow verification", ...extra }, tx);
+      const approveLead = (id: string) => tx.opportunity.update({ where: { id }, data: { bdQualificationStatus: "GO" } });
       await move(deal.id, "LEAD");
+      await assert.rejects(move(deal.id, "PROPOSAL"), /BD must authorize/);
+      await approveLead(deal.id);
       await assert.rejects(move(deal.id, "WON", { amount: 1000, businessType: "NEW_BUSINESS", signingPartnerId: partnerId }), /Cannot move/);
       await assert.rejects(move(deal.id, "PROPOSAL"), e => e instanceof TransitionRejected && e.missing.some(m => m.scope === "CONTACT") && e.missing.some(m => m.scope === "ORGANIZATION"));
       assert.equal((await tx.opportunity.findUniqueOrThrow({ where: { id: deal.id } })).stage, "LEAD");
@@ -76,13 +79,16 @@ test("pipeline lifecycle, reminders, deadlines, reports, scope and paging work e
       assert.equal(await tx.organization.count({ where: { id: orgId, AND: [prospectDirectoryWhere()] } }), 0);
       await assert.rejects(move(deal.id, "PROPOSAL"), /Cannot move/);
       const lost = await createOpportunity(tx, manager, { ...input, title: `Lost ${suffix}`, departmentId: deptB, stage: "LEAD", amount: 500000 });
+      await approveLead(lost.id);
       await move(lost.id, "PROPOSAL");
       await assert.rejects(move(lost.id, "DEFERRED"), /revisit date/i);
       await move(lost.id, "DEFERRED", { revisitAt: future });
       assert.equal(await tx.followup.count({ where: { opportunityId: lost.id, dueAt: future, assignedToId: partnerId } }), 1);
+      await approveLead(lost.id);
       await move(lost.id, "PROPOSAL");
       await move(lost.id, "LOST", { lostReason: "Budget withdrawn" });
       const noReply = await createOpportunity(tx, partner, { ...input, stage: "LEAD", title: `No reply ${suffix}` });
+      await approveLead(noReply.id);
       await move(noReply.id, "PROPOSAL"); await move(noReply.id, "NO_REPLY");
       const performance = await departmentPerformance(tx, partner, partnerId);
       assert.equal(performance.combined.wonCount, 1); assert.equal(performance.combined.wonValue, 1200000);
@@ -107,6 +113,7 @@ test("pipeline lifecycle, reminders, deadlines, reports, scope and paging work e
       assert.equal(revised.breachNoteRequired, true); assert.equal(revised.stage, "LEAD");
       await recordBreachExplanation({ opportunityId: late.id, authorId: partnerId, explanation: "Awaiting records" }, tx);
       assert.equal(await tx.followup.count({ where: { opportunityId: late.id, status: "PENDING" } }), 0);
+      await approveLead(late.id);
       await move(late.id, "PROPOSAL");
       await assert.rejects(reassignOpportunity({ opportunityId: late.id, actor: partner, newOwnerId: otherId, reason: "Transfer verification" }, tx), /Assign this account/);
       const reassigned = await reassignOpportunity({ opportunityId: late.id, actor: partner, newOwnerId: managerId, reason: "Manager is pursuing this work" }, tx);
@@ -114,6 +121,7 @@ test("pipeline lifecycle, reminders, deadlines, reports, scope and paging work e
       const recovered = await createOpportunity(tx, partner, { ...input, stage: "LEAD", title: `Recovery ${suffix}` });
       await tx.opportunity.update({ where: { id: recovered.id }, data: { proposalDueAt: new Date(now.getTime() - day) } });
       assert.equal(await flagOverdueProposal(tx, recovered.id, now), true);
+      await approveLead(recovered.id);
       const recovery = await move(recovered.id, "PROPOSAL");
       assert.ok(recovery.proposalDueAt, "The issued deadline and its history are preserved");
       assert.equal(recovery.breachNoteRequired, true);
