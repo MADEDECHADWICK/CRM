@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { PrismaClient } from "../generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { ensureProposalChecklist, PROPOSAL_CHECKLIST_NAME } from "../prisma/proposal-checklist";
+import { ensureProposalChecklist, PROPOSAL_CHECKLIST_NAME, syncOpenRevisionsToChecklist } from "../prisma/proposal-checklist";
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
@@ -17,9 +17,11 @@ async function main() {
   }
 
   const version = await ensureProposalChecklist(prisma, author.id);
+  const synced = await syncOpenRevisionsToChecklist(prisma, version.id);
   console.log(
     `${PROPOSAL_CHECKLIST_NAME}: template version ${version.version} with ${version.items.length} items is ready (created by ${author.name}).`
   );
+  console.log(`Synchronised ${synced} open proposal revision(s) to the latest checklist.`);
 }
 
 main()

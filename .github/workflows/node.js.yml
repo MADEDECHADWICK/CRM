@@ -111,6 +111,7 @@ jobs:
           git pull --ff-only
           docker compose build api web
           docker compose run --rm api pnpm --filter api db:migrate
+          docker compose run --rm api pnpm --filter api seed:proposal-checklist
           docker compose up -d --force-recreate api web
           docker compose ps
           REMOTE
