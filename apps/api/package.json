@@ -11,6 +11,7 @@
     "reconcile:enterprise": "tsx scripts/enterprise-reconciliation.ts",
     "seed:proposal-checklist": "tsx scripts/seed-proposal-checklist.ts",
     "backfill:prospect-opportunities": "tsx scripts/backfill-prospect-opportunities.ts",
+    "db:migrate": "prisma migrate deploy",
     "dev": "nodemon --exec tsx src/app.ts",
     "start": "tsx src/app.ts"
   },
