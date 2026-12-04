@@ -115,8 +115,11 @@ jobs:
           docker compose run --rm api pnpm --filter api db:migrate
           docker compose run --rm api pnpm --filter api seed:proposal-checklist
           docker compose up -d --force-recreate api web
-          docker compose cp apps/web/dist/. web:/usr/share/nginx/html/
-          docker compose exec -T web sh -lc 'grep -o "index-[a-f0-9]*\\.js" /usr/share/nginx/html/index.html'
+          WEB_ROOT=$(docker compose exec -T web sh -lc "nginx -T 2>/dev/null | sed -n 's/.*root \\([^;]*\\);.*/\\1/p' | head -1")
+          WEB_ROOT=${WEB_ROOT:-/usr/share/nginx/html}
+          echo "Web root: $WEB_ROOT"
+          docker compose cp apps/web/dist/. "web:$WEB_ROOT/"
+          docker compose exec -T web sh -lc "grep -o 'index-[a-f0-9]*\\.js' '$WEB_ROOT/index.html'"
           docker compose ps
           REMOTE
 
